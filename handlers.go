@@ -329,3 +329,49 @@ func handleRefreshToken(w http.ResponseWriter, r *http.Request, db *sql.DB){
 	json.NewEncoder(w).Encode(response)
 }
 
+func handleLogout(w http.ResponseWriter, r *http.Request, db *sql.DB) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// var req RefreshTokenRequest
+
+	// err := json.NewDecoder(r.Body).Decode(&req)
+	// if err != nil {
+	// 	http.Error(w, "Invalid JSON", http.StatusBadRequest)
+	// 	return
+	// }
+
+	// if req.RefreshToken == "" {
+	// 	http.Error(w, "Bad RefreshToken", http.StatusBadRequest)
+	// 	return
+	// }
+
+	// hashedRefreshToken := hashRefreshToken(req.RefreshToken)
+
+	userID, ok := r.Context().Value(userIDKey).(int)
+	if !ok {
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+	}
+
+	_, err := db.Exec(
+		"DELETE FROM refresh_tokens WHERE user_id=$1",
+		userID,
+	)
+
+	if err != nil {
+		log.Println(err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+
+	response := map[string]string{
+		"message": "Logout successful",
+	}
+
+	json.NewEncoder(w).Encode(response)
+}

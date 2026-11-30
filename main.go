@@ -70,5 +70,10 @@ func registerRoutes(db *sql.DB) {
 			handleRefreshToken(w, r, db)
 		}),
 	)
-
+	
+	http.Handle("/logout", authMiddleware(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handleLogout(w, r, db)
+		}),
+	))
 }
