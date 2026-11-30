@@ -7,7 +7,6 @@ import (
     "log"
     "net/http"
 		"time"
-		"github.com/golang-jwt/jwt/v5"
 )
 
 type User struct {
@@ -136,12 +135,34 @@ func handleLogin(w http.ResponseWriter, r *http.Request, db *sql.DB) {
 			return
 		}
 
+		refreshToken, err := generateRefreshToken()
+		if err != nil {
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			return
+		}
+
+		hashedRefreshToken := hashRefreshToken(refreshToken)
+
+		_, err = db.Exec(
+			"INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES($1, $2, $3)",
+			userID,
+			hashedRefreshToken,
+			time.Now().Add(24 * 7 * time.Hour),
+		)
+
+		if err != nil {
+				log.Println(err)
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+				return
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 
 		response := map[string]string{
 			"message": "Login successful",
 			"token": token,
+			"refresh_token": refreshToken,
 		}
 
 
@@ -236,40 +257,75 @@ func handleRefreshToken(w http.ResponseWriter, r *http.Request, db *sql.DB){
 		return
 	}
 
-	// 古いリフレッシュトークンを削除
-	_, err = db.Exec(
-		"DELETE FROM refresh_tokens WHERE token_hash=$1",
-		hashedRefreshToken,
-	)
-
+	// トランザクション処理開始
+	tx, err := db.Begin()
 	if err != nil {
 		log.Println(err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 
-	// 新しいリフレッシュトークンを生成
-	newRefreshToken, err := generateRefreshToken()
-	if err != nil {
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
-
-	// リフレッシュトークンを保存
-	_, err = db.Exec(
-		"INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)",
-		userID,
-		newRefreshToken,
-		jwt.NewNumericDate(time.Now().Add(time.Hour)),
+	// 古いリフレッシュトークンを削除
+	_, err = tx.Exec(
+		"DELETE FROM refresh_tokens WHERE token_hash=$1",
+		hashedRefreshToken,
 	)
 
 	if err != nil {
+		log.Println(err)
+		tx.Rollback()
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 
+	// 新しいリフレッシュトークンを生成
+	newRefreshToken, err := generateRefreshToken()
 	
-	
+	if err != nil {
+		tx.Rollback()
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
 
+	newHashToken := hashRefreshToken(newRefreshToken)
+
+	// リフレッシュトークンを保存
+	_, err = tx.Exec(
+		"INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)",
+		userID,
+		newHashToken,
+		time.Now().Add(7 * 24 * time.Hour),
+	)
+
+	if err != nil {
+		tx.Rollback()
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	newToken, err := generateToken(userID)
+	if err != nil {
+		tx.Rollback()
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	err = tx.Commit()
+	if err != nil {
+		log.Println(err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+
+	response := map[string]string{
+		"message": "Refresh successful",
+		"token": newToken,
+		"refresh_token": newRefreshToken,
+	}
+
+	json.NewEncoder(w).Encode(response)
 }
 
